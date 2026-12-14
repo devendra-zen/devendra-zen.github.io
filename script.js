@@ -77,20 +77,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const ctx = canvas.getContext("2d");
 
+  const gameShell = document.getElementById("gameShell");
   const scoreEl = document.getElementById("gameScore");
   const livesEl = document.getElementById("gameLives");
   const bestEl = document.getElementById("gameBest");
-  const sizeEl = document.getElementById("gameSize");
   const messageEl = document.getElementById("gameMessage");
   const shayariEl = document.getElementById("shayariText");
 
   const startButton = document.getElementById("startGame");
-  const pauseButton = document.getElementById("pauseGame");
-  const resumeButton = document.getElementById("resumeGame");
+  const renameButton = document.getElementById("renameGame");
+  const fullscreenButton = document.getElementById("fullscreenGame");
+  const rotateButton = document.getElementById("rotateGame");
   const restartButton = document.getElementById("restartGame");
   const jumpButton = document.getElementById("jumpButton");
-  const voiceToggle = document.getElementById("voiceToggle");
-  const replayButton = document.getElementById("replayShayari");
 
   const overlay = document.getElementById("gameOverlay");
   const overlayTitle = document.getElementById("gameOverlayTitle");
@@ -200,9 +199,11 @@ document.addEventListener("DOMContentLoaded", () => {
   // =====================================
 
   function showPlayerTitle(name) {
+    const displayName = name || "Player";
+
     if (sectionTitle) {
       sectionTitle.replaceChildren(
-        document.createTextNode(name + "'s ")
+        document.createTextNode(displayName + "'s ")
       );
 
       const span = document.createElement("span");
@@ -213,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (gameHeadingTitle) {
-      gameHeadingTitle.textContent = name + "'s Potty Run 💩";
+      gameHeadingTitle.textContent = displayName + "'s Potty Run 💩";
     }
   }
 
@@ -259,19 +260,15 @@ document.addEventListener("DOMContentLoaded", () => {
   let foodTimer = 0;
 
   let running = false;
-  let paused = false;
   let speaking = false;
-  let voiceEnabled = true;
   let isGameOver = false;
+  let isRotatedLandscape = false;
 
   let lastTime = 0;
   let animationId = 0;
 
   let shayariIndex = 0;
-  let lastShayariLines = null;
   let speechToken = 0;
-  let speechPurpose = "";
-  let resumeAfterSpeech = true;
 
   // =====================================
   // PLAYER
@@ -296,16 +293,162 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function updateHud() {
     scoreEl.textContent = Math.floor(score);
-    livesEl.textContent = "❤️".repeat(Math.max(0, lives));
+    livesEl.textContent = "❤️❤️❤️".slice(0, Math.max(0, lives) * 2);
     bestEl.textContent = best;
-    sizeEl.textContent = Math.round(getGrowth() * 100) + "%";
   }
 
   function updateControlButtons() {
-    pauseButton.disabled = !running || paused || speaking;
-    resumeButton.disabled = !running || !paused;
-    jumpButton.disabled = !running || paused || speaking;
+    if (jumpButton) {
+      jumpButton.disabled = !running;
+    }
   }
+
+  // =====================================
+  // JUMP FEATURE
+  // =====================================
+
+  function jump() {
+    if (!running || speaking || isGameOver) return;
+
+    if (player.onGround) {
+      player.velocityY = -700;
+      player.onGround = false;
+    }
+  }
+
+  // =====================================
+  // RENAME / NAME CHANGE FEATURE
+  // =====================================
+
+  function renamePlayer() {
+    const current = playerName || cleanName(nameInput.value) || "";
+    const entered = window.prompt("Naya player name likho:", current);
+
+    if (entered === null) return;
+
+    const nextName = cleanName(entered);
+
+    if (!nextName) {
+      messageEl.textContent = "Naam khali nahi ho sakta!";
+      return;
+    }
+
+    playerName = nextName;
+    nameInput.value = nextName;
+
+    const profile = getProfile(nextName);
+    profile.name = nextName;
+    best = profile.best || 0;
+    lastScore = profile.lastScore || 0;
+
+    try {
+      localStorage.setItem(LAST_PLAYER_KEY, nextName);
+    } catch (error) {
+      console.warn("Player name save nahi ho paya.");
+    }
+
+    saveProfiles();
+    showPlayerTitle(playerName);
+    updateHud();
+
+    if (isGameOver && !overlay.classList.contains("is-hidden")) {
+      overlayTitle.textContent = "Game Over, " + playerName + "!";
+      overlayText.textContent =
+        "Tumhara score " + Math.floor(score) +
+        " hai. Best score " + best +
+        " hai. Dobara khelkar record todo!";
+    }
+
+    messageEl.textContent = "Naam update ho gaya: " + playerName + "!";
+  }
+
+  // =====================================
+  // FULLSCREEN & ROTATE (LANDSCAPE)
+  // =====================================
+
+  function isFullscreenActive() {
+    return Boolean(
+      document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      (gameShell && gameShell.classList.contains("is-fullscreen"))
+    );
+  }
+
+  function syncFullscreenUi() {
+    const active = isFullscreenActive();
+    if (fullscreenButton) {
+      fullscreenButton.textContent = active ? "⛶ EXIT FULL" : "⛶ FULLSCREEN";
+    }
+  }
+
+  function toggleFullscreen() {
+    if (!gameShell) return;
+
+    const nativeFull =
+      document.fullscreenElement || document.webkitFullscreenElement;
+
+    if (nativeFull) {
+      const exitFn =
+        document.exitFullscreen || document.webkitExitFullscreen;
+      if (exitFn) {
+        Promise.resolve(exitFn.call(document)).catch(() => {});
+      }
+      gameShell.classList.remove("is-fullscreen");
+      syncFullscreenUi();
+      return;
+    }
+
+    if (gameShell.classList.contains("is-fullscreen")) {
+      gameShell.classList.remove("is-fullscreen");
+      syncFullscreenUi();
+      return;
+    }
+
+    gameShell.classList.add("is-fullscreen");
+
+    const reqFn =
+      gameShell.requestFullscreen || gameShell.webkitRequestFullscreen;
+    if (reqFn) {
+      Promise.resolve(reqFn.call(gameShell)).catch(() => {});
+    }
+
+    syncFullscreenUi();
+  }
+
+  function toggleRotateLandscape() {
+    if (!gameShell) return;
+
+    isRotatedLandscape = !isRotatedLandscape;
+    gameShell.classList.toggle("is-rotated-landscape", isRotatedLandscape);
+
+    if (rotateButton) {
+      rotateButton.textContent = isRotatedLandscape
+        ? "↻ PORTRAIT"
+        : "↻ ROTATE";
+    }
+
+    if (
+      screen.orientation &&
+      typeof screen.orientation.lock === "function"
+    ) {
+      if (isRotatedLandscape) {
+        screen.orientation.lock("landscape").catch(() => {});
+      } else if (typeof screen.orientation.unlock === "function") {
+        try {
+          screen.orientation.unlock();
+        } catch (error) {
+          // Ignore unsupported orientation unlock
+        }
+      }
+    }
+
+    messageEl.textContent = isRotatedLandscape
+      ? "Landscape rotate mode ON!"
+      : "Normal orientation ON!";
+  }
+
+  document.addEventListener("fullscreenchange", syncFullscreenUi);
+  document.addEventListener("webkitfullscreenchange", syncFullscreenUi);
 
   // =====================================
   // BACKGROUND
@@ -677,19 +820,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // =====================================
-  // JUMP
-  // =====================================
-
-  function jump() {
-    if (!running || paused || speaking || isGameOver) return;
-
-    if (player.onGround) {
-      player.velocityY = -700;
-      player.onGround = false;
-    }
-  }
-
-  // =====================================
   // SPEECH HELPER
   // =====================================
 
@@ -705,8 +835,8 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   }
 
-  function speakText(text, purpose, onFinish) {
-    if (!voiceEnabled || !("speechSynthesis" in window)) {
+  function speakText(text, onFinish) {
+    if (!("speechSynthesis" in window)) {
       onFinish();
       return;
     }
@@ -714,7 +844,6 @@ document.addEventListener("DOMContentLoaded", () => {
     window.speechSynthesis.cancel();
 
     const thisToken = ++speechToken;
-    speechPurpose = purpose;
 
     const utterance = new SpeechSynthesisUtterance(text);
     const hindiVoice = getHindiVoice();
@@ -749,7 +878,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function finishShayari() {
     speaking = false;
-    speechPurpose = "";
 
     updateControlButtons();
 
@@ -758,13 +886,11 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    if (running && !paused) {
+    if (running) {
       messageEl.textContent =
         "Chalo " + playerName + ", ab sambhal ke! 😂";
 
       lastTime = performance.now();
-    } else if (paused) {
-      messageEl.textContent = "Game paused hai. Resume dabao.";
     }
   }
 
@@ -776,7 +902,6 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    lastShayariLines = lines.slice();
     shayariIndex = index + 1;
 
     shayariEl.textContent = lines.join("\n");
@@ -784,18 +909,16 @@ document.addEventListener("DOMContentLoaded", () => {
       "ARE BHAI! EK LIFE KAM! SHAYARI SUNO! 😂";
 
     speaking = true;
-    resumeAfterSpeech = !paused;
 
     updateControlButtons();
 
-    // Punctuation is removed from spoken version to reduce pauses
     const spokenText = lines
       .join(" ")
       .replace(/[,\u0964!?।;:]+/g, " ")
       .replace(/\s+/g, " ")
       .trim();
 
-    speakText(spokenText, "shayari", finishShayari);
+    speakText(spokenText, finishShayari);
   }
 
   // =====================================
@@ -803,7 +926,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // =====================================
 
   function playFinalDialogue() {
-    if (!voiceEnabled || !("speechSynthesis" in window)) {
+    if (!("speechSynthesis" in window)) {
       messageEl.textContent =
         playerName + ", tumhara game over ho gaya! 😂";
       return;
@@ -816,8 +939,7 @@ document.addEventListener("DOMContentLoaded", () => {
     messageEl.textContent =
       playerName + "! TATTI KHA LO! 😂";
 
-    speakText(finalLine, "final", () => {
-      speechPurpose = "";
+    speakText(finalLine, () => {
       messageEl.textContent =
         playerName + ", tumhara game over ho gaya! 😂";
     });
@@ -855,7 +977,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     isGameOver = true;
     running = false;
-    paused = false;
     speaking = false;
 
     if (animationId) {
@@ -894,7 +1015,6 @@ document.addEventListener("DOMContentLoaded", () => {
     updateControlButtons();
     drawScene();
 
-    // Final dialogue starts only after the third shayari finishes
     window.setTimeout(playFinalDialogue, 250);
   }
 
@@ -903,7 +1023,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // =====================================
 
   function update(deltaMs) {
-    if (!running || paused || speaking || isGameOver) return;
+    if (!running || speaking || isGameOver) return;
 
     const dt = Math.min(deltaMs / 1000, 0.035);
 
@@ -971,7 +1091,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
         updateHud();
 
-        // One collision = one shayari
         playShayari(3 - lives);
 
         break;
@@ -1031,7 +1150,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // =====================================
 
   function gameLoop(timestamp) {
-    if (!running || paused) return;
+    if (!running) return;
 
     if (!lastTime) {
       lastTime = timestamp;
@@ -1043,7 +1162,7 @@ document.addEventListener("DOMContentLoaded", () => {
     update(delta);
     drawScene();
 
-    if (running && !paused) {
+    if (running) {
       animationId = requestAnimationFrame(gameLoop);
     }
   }
@@ -1102,10 +1221,8 @@ document.addEventListener("DOMContentLoaded", () => {
     foodTimer = 0;
 
     shayariIndex = 0;
-    lastShayariLines = null;
 
     speaking = false;
-    paused = false;
     isGameOver = false;
 
     lastTime = 0;
@@ -1131,43 +1248,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // =====================================
-  // PAUSE GAME
-  // =====================================
-
-  function pauseGame() {
-    if (!running || paused || speaking) return;
-
-    paused = true;
-
-    if (animationId) {
-      cancelAnimationFrame(animationId);
-      animationId = 0;
-    }
-
-    messageEl.textContent = "Game paused hai. Resume dabao.";
-    updateControlButtons();
-    drawScene();
-  }
-
-  // =====================================
-  // RESUME GAME
-  // =====================================
-
-  function resumeGame() {
-    if (!running || !paused || speaking) return;
-
-    paused = false;
-    lastTime = 0;
-
-    messageEl.textContent =
-      "Chalo " + playerName + ", game dobara shuru!";
-
-    updateControlButtons();
-
-    animationId = requestAnimationFrame(gameLoop);
-  }
-
-  // =====================================
   // RESTART GAME
   // =====================================
 
@@ -1182,78 +1262,15 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // =====================================
-  // REPLAY LAST SHAYARI
-  // =====================================
-
-  function replayShayari() {
-    if (!lastShayariLines || !running || speaking) {
-      return;
-    }
-
-    speaking = true;
-    resumeAfterSpeech = !paused;
-
-    messageEl.textContent = "Ek baar phir suno! 😂";
-
-    updateControlButtons();
-
-    const spokenText = lastShayariLines
-      .join(" ")
-      .replace(/[,\u0964!?।;:]+/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    speakText(spokenText, "shayari", finishShayari);
-  }
-
-  // =====================================
-  // VOICE ON / OFF
-  // =====================================
-
-  function updateVoiceButton() {
-    voiceToggle.textContent = voiceEnabled
-      ? "🔊 VOICE ON"
-      : "🔇 VOICE OFF";
-  }
-
-  function toggleVoice() {
-    voiceEnabled = !voiceEnabled;
-
-    updateVoiceButton();
-
-    if (!voiceEnabled && "speechSynthesis" in window) {
-      const wasShayari = speaking && speechPurpose === "shayari";
-
-      window.speechSynthesis.cancel();
-      speechToken++;
-
-      if (wasShayari) {
-        finishShayari();
-      } else {
-        speaking = false;
-        speechPurpose = "";
-        updateControlButtons();
-      }
-
-      messageEl.textContent = wasShayari
-        ? "Voice off. Game jaari hai!"
-        : "Voice off kar di gayi hai.";
-    } else {
-      messageEl.textContent = "Voice on! 😂";
-    }
-  }
-
-  // =====================================
   // BUTTON EVENTS
   // =====================================
 
   startButton.addEventListener("click", startGame);
-  pauseButton.addEventListener("click", pauseGame);
-  resumeButton.addEventListener("click", resumeGame);
+  if (renameButton) renameButton.addEventListener("click", renamePlayer);
+  if (fullscreenButton) fullscreenButton.addEventListener("click", toggleFullscreen);
+  if (rotateButton) rotateButton.addEventListener("click", toggleRotateLandscape);
   restartButton.addEventListener("click", restartGame);
-  jumpButton.addEventListener("click", jump);
-  voiceToggle.addEventListener("click", toggleVoice);
-  replayButton.addEventListener("click", replayShayari);
+  if (jumpButton) jumpButton.addEventListener("click", jump);
 
   // =====================================
   // KEYBOARD CONTROLS
@@ -1264,7 +1281,7 @@ document.addEventListener("DOMContentLoaded", () => {
       event.code === "Space" ||
       event.code === "ArrowUp"
     ) {
-      if (running && !paused) {
+      if (running) {
         event.preventDefault();
         jump();
       }
@@ -1296,7 +1313,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   updateHud();
   updateControlButtons();
-  updateVoiceButton();
   drawScene();
 
 });
